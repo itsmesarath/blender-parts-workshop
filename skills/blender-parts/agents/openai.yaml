@@ -1,0 +1,4 @@
+interface:
+  display_name: "Blender Parts Workshop"
+  short_description: "Split, refine and reassemble editable Blender assets"
+  default_prompt: "Use $blender-parts to separate my model into editable parts, improve the selected pieces and validate the reassembled asset."

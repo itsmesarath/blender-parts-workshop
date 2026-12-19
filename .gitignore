@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.blend*
+*.glb
+*.mp4
+build/
+.DS_Store
