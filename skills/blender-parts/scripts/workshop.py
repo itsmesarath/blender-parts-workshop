@@ -342,7 +342,21 @@ def export_glb(assembly,path,slot=None):
             for p in dup.polygons:p.material_index=0
         bpy.ops.object.select_all(action='DESELECT')
         obj.select_set(True);bpy.context.view_layer.objects.active=obj
+        # Only the disposable export mesh needs triangulation for MikkTSpace.
+        tangent_maps = bool(dup.uv_layers) and any(
+            m and m.node_tree and any(node.type == 'NORMAL_MAP' for node in m.node_tree.nodes)
+            for m in dup.materials)
+        if tangent_maps and any(len(p.vertices) > 4 for p in dup.polygons):
+            bm = bmesh.new()
+            try:
+                bm.from_mesh(dup)
+                bmesh.ops.triangulate(bm, faces=[p for p in bm.faces if len(p.verts) > 4])
+                bm.to_mesh(dup)
+                dup.update()
+            finally:
+                bm.free()
         result=bpy.ops.export_scene.gltf(filepath=str(path),export_format='GLB',use_selection=True,
+                   export_tangents=tangent_maps,
                    export_yup=True,export_skins=False,export_animations=False,export_materials='EXPORT',
                    export_texcoords=True,export_normals=True,export_cameras=False,export_lights=False)
         check('FINISHED' in result and path.is_file() and path.stat().st_size>128,'No GLB was exported')

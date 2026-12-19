@@ -2,7 +2,9 @@
 
 A Codex skill for splitting static Blender and glTF meshes into editable parts. An ordinary Geometry Nodes modifier puts them back together. Drag **Explode** to check the joins or open a single part to try another design.
 
-![Kestrel 09 with the finished racing wrap](docs/kestrel.jpg)
+[![Kestrel 09 with the finished racing wrap](docs/kestrel.jpg)](https://github.com/itsmesarath/blender-parts-workshop/releases/download/v1.0.0/Blender-Parts-Workshop.mp4)
+
+[Watch the 64-second tutorial (MP4)](https://github.com/itsmesarath/blender-parts-workshop/releases/download/v1.0.0/Blender-Parts-Workshop.mp4) · [English captions](https://github.com/itsmesarath/blender-parts-workshop/releases/download/v1.0.0/English.srt) · [Download the textured GLB](https://github.com/itsmesarath/blender-parts-workshop/releases/download/v1.0.0/Assembled.glb)
 
 ## Install the skill
 
@@ -43,7 +45,15 @@ python examples/build.py --out build
 
 ![Exploded coupe with the wheels and panels separated](docs/exploded.jpg)
 
-Keep **build/result/Workshop.blend** to edit the assembly. **build/result/Assembled.glb** is the static export. The reference build has 99,662 triangles, one UV layer and four embedded images. This is a studio demonstration model. Check collision, LODs, material costs, backfaces and fit in your target renderer before using it in a game.
+Keep **build/result/Workshop.blend** to edit the assembly. **build/result/Assembled.glb** is the static export. The reference build has 99,662 triangles, one UV layer and 15 embedded images. This is a studio demonstration model. Check collision, LODs, material costs, backfaces and fit in your target renderer before using it in a game.
+
+### Texture one panel
+
+[Use the PBR helper](skills/blender-parts/SKILL.md#texture-a-part-without-flattening-its-material) for a material on a single part. It supports color, roughness, metallic and tangent normal maps. The example car generates its own maps. Change the pigments in [wrap.py](examples/wrap.py) to make a new livery.
+
+The export was checked with the [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator). The reference run returned zero errors and zero warnings. Unused UVs and tangents on solid materials can appear as informational messages. To repeat the check, run the validator on your own result.
+
+Technical references include [Khronos's material exporter](https://github.com/KhronosGroup/glTF-Blender-IO/blob/main/addons/io_scene_gltf2/blender/exp/material/pbr_metallic_roughness.py) and [BlenderProc's material utilities](https://github.com/DLR-RM/BlenderProc/blob/main/blenderproc/python/material/MaterialLoaderUtility.py). Neither library is required to build the car.
 
 ### Optional Blender sidebar
 

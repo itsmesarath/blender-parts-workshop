@@ -49,6 +49,28 @@ If seam-split edges prevent a bevel, confirm that only duplicate positions in th
 {"Seats":{"bevel":0.008,"segments":2,"angle":35},"Deck":{"offset":[0,0,0.005]}}
 ```
 
+## Texture a part without flattening its material
+
+Use [scripts/pbr.py](scripts/pbr.py) on a split Workshop with an active UV set. The example below applies only to the material named Ceramic primer on Left quarter. The helper duplicates that material, leaves other parts alone, packs the supplied images, and saves a new file. Image paths are relative to the JSON file. Use a single Principled BSDF directly connected to the active output. Check UV seams and orientation before painting.
+
+```json
+[
+  {
+    "part": "Left quarter",
+    "material": "Ceramic primer",
+    "maps": {"color": "paint.png", "normal": "paint-normal.png", "roughness": "paint-roughness.png"},
+    "strength": 0.35,
+    "coat": 0.5
+  }
+]
+```
+
+```text
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python PBR -- STAGE/Workshop.blend maps.json Painted.blend
+```
+
+Replace PBR with the absolute path to pbr.py. Supply any subset of color (sRGB), roughness, metallic and normal (non-color data). Use separate grayscale scalar maps and OpenGL tangent-space normals. Confirm an existing link can be replaced before setting `"replace": true`. Supply each target part and slot once. Run assemble on Painted.blend and omit finish on the mapped part. The GLB exporter writes tangents for UV meshes using normal maps. Check material assignments, reflected light, scale and seams in a render of the reimport. A UV layer alone does not demonstrate that a texture made it across.
+
 ## Reassemble and verify
 
 - Run `assemble` on the saved working file. It checks part links, triangle totals, UV layers, positions, degeneracies and the return from an exploded view. The optional `--triangles N` enforces a requested ceiling. A change in part fit can be intentional. Compare the original and revised bounds and inspect the actual joins.

@@ -3,9 +3,36 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import struct
 
 HERE = Path(__file__).resolve().parent
 WORKSHOP = HERE.parent / "skills/blender-parts/scripts/workshop.py"
+
+
+def verify_materials(path):
+    """Check the first GLB chunk. Render separately to assess the artwork."""
+    with path.open('rb') as stream:
+        magic, version, _, size, kind = struct.unpack('<4sIII4s', stream.read(20))
+        if (magic, version, kind) != (b'glTF', 2, b'JSON'):
+            raise ValueError('Expected a GLB 2.0 JSON chunk')
+        data = json.loads(stream.read(size))
+    mapped = set()
+    for primitive in data['meshes'][0]['primitives']:
+        material = data['materials'][primitive['material']]
+        if 'normalTexture' not in material:
+            continue
+        mapped.add(material['name'])
+        attrs = primitive['attributes']
+        pbr = material['pbrMetallicRoughness']
+        if not {'TANGENT', 'TEXCOORD_0'} <= attrs.keys():
+            raise ValueError('Missing tangent space')
+        for ref in (pbr['baseColorTexture'], pbr['metallicRoughnessTexture'],
+                    material['normalTexture']):
+            image = data['images'][data['textures'][ref['index']]['source']]
+            if 'bufferView' not in image:
+                raise ValueError('Expected embedded images')
+    if mapped != {'Rubber', 'Bronze', 'Ceramic primer', 'Twill', 'Pearl deck'}:
+        raise ValueError(f'Check mapped materials: {mapped}')
 
 
 def main():
@@ -46,6 +73,7 @@ def main():
     if len(obj["uv"]) != 1 or any(abs(v-w) > 1e-5
             for a, b in zip(obj["bounds"], assembled["bounds"]) for v, w in zip(a, b)):
         raise ValueError("Check UVs and bounds after import")
+    verify_materials(result / "Assembled.glb")
     print("Verified", result / "Assembled.glb", obj["triangles"], "triangles")
 
 
