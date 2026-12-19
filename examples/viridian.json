@@ -1,0 +1,14 @@
+{
+  "palette": {"ink":"#071920","jade":"#036557","cream":"#F0EAD3","brass":"#E7BA66"},
+  "surfaces": [
+    {"part":["Left quarter","Right quarter"],"material":"Ceramic primer","preset":"lacquer","maps":{"color":"flank.png","roughness":"flank-rough.png"},"uv":"Surface","replace":true,"strength":0.085},
+    {"part":["Body","Nose","Tail"],"material":"Pearl deck","preset":"lacquer","maps":{"color":"deck.png","roughness":"deck-rough.png"},"uv":"Surface","replace":true,"strength":0.085},
+    {"part":"Greenhouse","material":"Smoked glass","preset":"glazing","color":"#101F2A","roughness":0.104},
+    {"part":["Mirrors","Rear wing"],"material":"Helmet red","color":"#036557","preset":"lacquer"},
+    {"part":["Skirts","Window trim","Nose","Splitter","Badge","Front left","Rear left","Front right","Rear right"],"material":"Helmet red","color":"#D2AB66","preset":"alloy","roughness":0.265,"coat":0.22},
+    {"part":["Front left","Rear left","Front right","Rear right"],"material":"Rubber","preset":"rubber","strength":0.16},
+    {"part":["Front left","Rear left","Front right","Rear right"],"material":"Bronze","preset":"alloy","strength":0.2,"tint":"#FFF8F3"},
+    {"part":["Front left","Rear left","Front right","Rear right"],"material":"Bone","color":"#CCBE99","roughness":0.56,"metallic":0},
+    {"part":["Chassis","Left arches","Side intakes","Skirts","Bonnet vents","Right arches","Roof","Mirrors","Nose","Tail","Splitter","Spoiler stays","Rear wing","Diffuser","Louvers"],"material":"Twill","strength":0.25,"metallic":0,"coat":0.35,"coat_roughness":0.25}
+  ]
+}

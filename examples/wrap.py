@@ -41,7 +41,8 @@ gold=(247,167,63)
 black=(5,9,13)
 def artwork(side,reverse=False):
     w,h=4096,1024 if side else 2048
-    u=(np.arange(w,dtype='f')/w-.5)*5
+    # Extra deck width covers the unfolded vertical ends of the car.
+    u=(np.arange(w,dtype='f')/w-.5)*(5 if side else 6.25)
     v=np.arange(h,dtype='f')[:,None]/h
     a=np.full((h,w,3),ivory,dtype='f')
     if side:

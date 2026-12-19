@@ -1,0 +1,57 @@
+{
+  "backing": [
+    "Test roof"
+  ],
+  "max_exterior_triangles": 2616,
+  "panes": [
+    {
+      "name": "Inspection pane",
+      "position": "front",
+      "rows_mm": [
+        [
+          0,
+          1000,
+          400,
+          0,
+          0,
+          0
+        ],
+        [
+          220,
+          1000,
+          400,
+          0,
+          0,
+          0
+        ],
+        [
+          440,
+          1000,
+          400,
+          0,
+          0,
+          0
+        ]
+      ],
+      "grid": [
+        24,
+        10,
+        3
+      ],
+      "corner_mm": 32,
+      "lift_mm": 4,
+      "thickness_mm": 3.8,
+      "seal_mm": 10,
+      "bezel_mm": 4,
+      "limits_mm": [
+        1,
+        6
+      ],
+      "tint": [
+        0.013,
+        0.039,
+        0.061
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@ if out.exists() or out.suffix != '.blend':
     raise ValueError('Choose an unused path ending in .blend')
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
+fair = '--fair' in sys.argv[sys.argv.index('--')+2:]
 scene.unit_settings.system = 'METRIC'
 palette = []
 
@@ -216,6 +217,40 @@ for side,tag in [(-1,'Left'),(1,'Right')]:
 def roofline(x):
     return curve([(-1.04,.744),(-.83,.883),(-.32,1.219),(-.047,1.309),(.35,1.331),
                   (.68,1.305),(1.05,1.212),(1.42,1.054),(1.91,.854)],x)
+def fair_curve(anchors):
+    """Natural cubic with shared curvature at each join, evaluated by all trim pieces."""
+    x,y=np.asarray(anchors).T
+    h=np.diff(x)
+    matrix=np.diag(2*(h[1:]+h[:-1]))+np.diag(h[1:-1],1)+np.diag(h[1:-1],-1)
+    second=np.r_[0,np.linalg.solve(matrix,6*np.diff(np.diff(y)/h)),0]
+    def height(u):
+        j=min(len(h)-1,max(0,bisect_right(x,u)-1))
+        t=(u-x[j])/h[j]
+        s=1-t
+        return s*y[j]+t*y[j+1]+((s**3-s)*second[j]+(t**3-t)*second[j+1])*h[j]**2/6
+    return height
+
+if fair:
+    # Preserve the front and rear contacts. Lift the intermediate stations
+    # to prevent a reversal in the curvature of the main reflection.
+    roofline=fair_curve([(-1.04,.744),(-.83,.902),(-.32,1.219),(-.047,1.309),
+                        (.35,1.331),(.68,1.305),(1.05,1.212),(1.42,1.065),(1.91,.854)])
+
+def mirror_cap(side,ma,section):
+    # Swept housing, dark gasket and lens share the same loft axis.
+    steps=20
+    vertices=[]
+    for x,radius in section:
+        for i in range(steps):
+            a=2*pi*i/steps
+            y=.116*radius*cos(a)
+            z=.048*radius*sin(a)
+            vertices.append((x+.145*z+.092*y,side*(1.066+y),1.017+z-.052*y))
+    last=len(vertices)-steps
+    quads=[[j+i,j+(i+1)%steps,j+steps+(i+1)%steps,j+steps+i]
+           for j in range(0,last,steps) for i in range(steps)]
+    solid('Mirrors',ma,vertices,quads+[list(range(steps)),list(range(last,last+steps))],shade=True)
+
 def width(x):
     return .637+.143*((x-.32)/1.46)**2
 def screen(x,v):
@@ -231,8 +266,14 @@ for side in [-1,1]:
     tube('Window trim',coal,[window(.512-.018*t,t) for t in np.linspace(.15,1,14)],.031)
     tube('Window trim',silk,[screen(x,side) for x in np.linspace(-.8,1.48,50)],.012)
     tube('Mirrors',carbon,[(-.437,.702*side,.907),(-.49,side*1.05,.99)],.021)
-    box('Mirrors',silk,(-.494,side*1.069,1.015),(.157,.213,.088),.043,-.19)
-    box('Mirrors',glass,(-.42,side*1.07,1.024),(.014,.164,.058),.006,-.19)
+    if fair:
+        mirror_cap(side,silk,[(-.578,.11),(-.571,.39),(-.552,.68),(-.513,.91),
+                              (-.464,1),(-.437,.998),(-.430,.96)])
+        mirror_cap(side,ink,[(-.431,.958),(-.424,.961),(-.417,.88)])
+        mirror_cap(side,glass,[(-.419,.85),(-.415,.84),(-.412,.79),(-.410,.43)])
+    else:
+        box('Mirrors',silk,(-.494,side*1.069,1.015),(.157,.213,.088),.043,-.19)
+        box('Mirrors',glass,(-.42,side*1.07,1.024),(.014,.164,.058),.006,-.19)
     for axle,which in zip(axles,['Front','Rear']):
         owner=which+(' left' if side<0 else ' right')
         pos=(axle,side*.927,.406)
@@ -265,9 +306,14 @@ for side in [-1,1]:
             if j%31 in [3,4,5,6,7,8,9,10,11,12]:
                 box(owner,white,(axle+.354*cos(a),side*1.093,.406+.354*sin(a)),(.025,.003,.018),0,-a+.19)
 
+# Unfold the vertical faces into the margins of the deck artwork. A planar
+# XY projection alone collapses the entire nose and tail into two lines.
+end_u={}
 def end(x,u,t):
     _,y,z=deck(x,u)
-    return (x,y*(.957+.043*t),.172+t*(z-.172))
+    pt=(x,y*(.957+.043*t),.172+t*(z-.172))
+    end_u[pt]=x+(-1 if x==L else 1)*(1-t)*(z-.172)
+    return pt
 for x,name in [(L,'Nose'),(R,'Tail')]:
     patch(name,hood,44,8,lambda u,v:end(x,2*u-1,v),x==L)
 # Curved lower lip, divided air intakes and swept DRLs.
@@ -338,7 +384,7 @@ for poly in mesh.polygons:
     for loop in poly.loop_indices:
         x,y,z=verts[mesh.loops[loop].vertex_index]
         if poly.material_index==primer:uv=(.5+x/5,z/2.25+(.5 if y>0 else 0))
-        elif poly.material_index==hood:uv=(.5+x/5,.5+y/2.5)
+        elif poly.material_index==hood:uv=(.5+end_u.get((x,y,z),x)/6.25,.5+y/2.5)
         else:uv=[(y,z),(x,z),(x,y)][axis]
         layer.data[loop].uv=uv
 obj=bpy.data.objects.new('Kestrel 09',mesh)

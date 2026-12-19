@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 WORKSHOP = HERE.parent / "skills/blender-parts/scripts/workshop.py"
 
 
-def verify_materials(path):
+def verify_materials(path, viridian=False):
     """Check the first GLB chunk. Render separately to assess the artwork."""
     with path.open('rb') as stream:
         magic, version, _, size, kind = struct.unpack('<4sIII4s', stream.read(20))
@@ -21,7 +21,7 @@ def verify_materials(path):
         material = data['materials'][primitive['material']]
         if 'normalTexture' not in material:
             continue
-        mapped.add(material['name'])
+        mapped.add(material['name'].split(' | ')[-1] if viridian else material['name'])
         attrs = primitive['attributes']
         pbr = material['pbrMetallicRoughness']
         if not {'TANGENT', 'TEXCOORD_0'} <= attrs.keys():
@@ -39,6 +39,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", default="blender", help="Path to Blender 5.3")
     parser.add_argument("--out", type=Path, default=Path("build"))
+    parser.add_argument("--viridian", action="store_true", help="Fair the canopy, loft the mirrors and paint a second livery")
     args = parser.parse_args()
     root = args.out.resolve()
     root.mkdir(exist_ok=False, parents=True)
@@ -55,10 +56,16 @@ def main():
     painted = root / "Wrapped.blend"
     result = root / "result"
     verify = root / "reimport"
-    run(HERE / "kestrel.py", source)
+    run(HERE / "kestrel.py", source, *(["--fair"] if args.viridian else []))
     run(WORKSHOP, "inspect", source, "--by", "groups", "--out", root / "inspection")
     run(WORKSHOP, "split", source, "--by", "groups", "--out", stage)
     run(HERE / "wrap.py", stage / "Workshop.blend", painted)
+    if args.viridian:
+        maps = root / "Viridian"
+        run(HERE / "viridian.py", maps)
+        variant = root / "Finished.blend"
+        run(WORKSHOP.with_name("pbr.py"), painted, maps / "finish.json", variant)
+        painted = variant
     run(WORKSHOP, "assemble", painted, "--edits", HERE / "edits.json",
         "--glb", "--out", result)
     run(WORKSHOP, "inspect", result / "Assembled.glb", "--by", "objects", "--out", verify)
@@ -73,7 +80,7 @@ def main():
     if len(obj["uv"]) != 1 or any(abs(v-w) > 1e-5
             for a, b in zip(obj["bounds"], assembled["bounds"]) for v, w in zip(a, b)):
         raise ValueError("Check UVs and bounds after import")
-    verify_materials(result / "Assembled.glb")
+    verify_materials(result / "Assembled.glb", args.viridian)
     print("Verified", result / "Assembled.glb", obj["triangles"], "triangles")
 
 

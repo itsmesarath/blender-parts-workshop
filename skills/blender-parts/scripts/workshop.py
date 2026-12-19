@@ -1,6 +1,6 @@
 """Blender Parts Workshop. Static meshes, editable native Geometry Nodes, explicit exports."""
 from pathlib import Path
-import math, json, os, sys, re, argparse, hashlib
+import math, json, os, sys, re, argparse, hashlib, struct
 from collections import defaultdict, Counter
 import bpy, bmesh
 from mathutils import Vector as V, Matrix
@@ -270,7 +270,11 @@ def validate(assembly,parts,unchanged=False):
     check(uv<=set(t.name for t in m.uv_layers),'Assembly lost UV layers')
     check(all(math.isfinite(x) for lay in m.uv_layers for row in lay.data for x in row.uv),'Non-finite UV')
     check(all(t.material_index < max(1,len(m.materials)) for t in m.loop_triangles),'Invalid material assignment')
-    check(all(v.normal.length>.001 for v in m.vertices),'Isolated vertex or invalid normals')
+    # At hard seams, valid split normals can cancel in a vertex average.
+    used={q.vertex_index for q in m.loops}
+    check(len(used)==len(m.vertices),'Isolated vertex in the assembly')
+    check(len(m.corner_normals)==len(m.loops) and all(.90<n.vector.length<1.10 for n in m.corner_normals),
+          'Non-unit or invalid shading normals in the assembly')
     bad=sum(t.area<1e-13 for t in m.loop_triangles)
     check(not bad,f'{bad} degenerate triangles in assembly')
     return dict(triangles=actual,originalTriangles=assembly['OriginalTriangles'],bounds=b,
@@ -327,8 +331,72 @@ def refine(parts,recipe):
             for poly in p.data.polygons:poly.material_index=0
     bpy.context.view_layer.update()
 
+def normal_basis(mesh):
+    """Blender 5.3 calculates tangents from the editor-active layer, not the render layer."""
+    default=next((layer.name for layer in mesh.uv_layers if layer.active_render),None)
+    requests={}
+    for idx in {face.material_index for face in mesh.polygons}:
+        mat=mesh.materials[idx] if idx<len(mesh.materials) else None
+        if not mat or not mat.node_tree:continue
+        for n in mat.node_tree.nodes:
+            if n.type!='NORMAL_MAP' or n.mute or n.space!='TANGENT' or not n.outputs[0].is_linked:continue
+            basis=n.uv_map or default
+            check(basis and basis in mesh.uv_layers,f'{mat.name}: missing tangent UV set {basis!r}')
+            if n.inputs['Color'].is_linked:
+                src=n.inputs['Color'].links[0].from_node
+                if src.type=='TEX_IMAGE':
+                    links=src.inputs['Vector'].links
+                    sampled=default
+                    if links:
+                        if links[0].from_node.type=='UVMAP':sampled=links[0].from_node.uv_map or default
+                        else:sampled=None  # cannot infer arbitrary coordinate transformations
+                    check(not sampled or sampled==basis,f'{mat.name}: normal texture and tangent UVs differ')
+            requests[mat.name]=basis
+    check(len(set(requests.values()))<=1,
+          'Multiple tangent UV layers. Use a common normal UV set or export those parts separately.')
+    if requests:
+        mesh.uv_layers.active_index=mesh.uv_layers.find(next(iter(requests.values())))
+    return requests
+
+def glb_summary(path,bases):
+    """Check Blender's output at the primitive level. This is not a full glTF validator."""
+    with path.open('rb') as stream:
+        magic,version,length,size,kind=struct.unpack('<4sIII4s',stream.read(20))
+        check((magic,version,kind)==(b'glTF',2,b'JSON') and length==path.stat().st_size,
+              'Expected a complete GLB 2.0 file')
+        data=json.loads(stream.read(size))
+    images=data.get('images',[])
+    report=[]
+    for mesh in data.get('meshes',[]):
+        for primitive in mesh['primitives']:
+            if 'material' not in primitive:continue
+            mat=data['materials'][primitive['material']]
+            name=mat.get('name','')
+            pbr=mat.get('pbrMetallicRoughness',{})
+            attrs=primitive['attributes']
+            maps={}
+            for role,ref in [('color',pbr.get('baseColorTexture')),
+                             ('metallicRoughness',pbr.get('metallicRoughnessTexture')),
+                             ('normal',mat.get('normalTexture')),('occlusion',mat.get('occlusionTexture')),
+                             ('emissive',mat.get('emissiveTexture'))]:
+                if ref is None:continue
+                index=ref.get('extensions',{}).get('KHR_texture_transform',{}).get('texCoord',ref.get('texCoord',0))
+                check('TEXCOORD_'+str(index) in attrs,f'{name}: missing UV coordinates for {role}')
+                texture=data['textures'][ref['index']]
+                image=texture.get('source')
+                if image is not None:
+                    check('bufferView' in images[image],f'{name}: missing embedded image for {role}')
+                maps[role]=dict(image=image,uv=index)
+            if 'normal' in maps:
+                check('TANGENT' in attrs and 'NORMAL' in attrs,f'{name}: missing normal or tangent data')
+                if name in bases:
+                    check(bases[name]==maps['normal']['uv'],f'{name}: exported normal UV differs from tangent basis')
+            report.append(dict(material=name,maps=maps))
+    return dict(images=len(images),materials=len(data.get('materials',[])),primitives=report)
+
 def export_glb(assembly,path,slot=None):
     """Export a disposable evaluated copy. Optional slot flattens materials on UV-coded meshes only."""
+    check(not path.exists(),'Choose an unused GLB path')
     slide(assembly,0.)
     dup=bpy.data.meshes.new_from_object(evaluate(assembly),preserve_all_data_layers=True,depsgraph=bpy.context.evaluated_depsgraph_get())
     obj=bpy.data.objects.new(path.stem,dup)
@@ -343,9 +411,9 @@ def export_glb(assembly,path,slot=None):
         bpy.ops.object.select_all(action='DESELECT')
         obj.select_set(True);bpy.context.view_layer.objects.active=obj
         # Only the disposable export mesh needs triangulation for MikkTSpace.
-        tangent_maps = bool(dup.uv_layers) and any(
-            m and m.node_tree and any(node.type == 'NORMAL_MAP' for node in m.node_tree.nodes)
-            for m in dup.materials)
+        active_bases=normal_basis(dup)
+        bases={name:dup.uv_layers.find(uv) for name,uv in active_bases.items()}
+        tangent_maps=bool(bases)
         if tangent_maps and any(len(p.vertices) > 4 for p in dup.polygons):
             bm = bmesh.new()
             try:
@@ -353,6 +421,7 @@ def export_glb(assembly,path,slot=None):
                 bmesh.ops.triangulate(bm, faces=[p for p in bm.faces if len(p.verts) > 4])
                 bm.to_mesh(dup)
                 dup.update()
+                normal_basis(dup)
             finally:
                 bm.free()
         result=bpy.ops.export_scene.gltf(filepath=str(path),export_format='GLB',use_selection=True,
@@ -360,6 +429,7 @@ def export_glb(assembly,path,slot=None):
                    export_yup=True,export_skins=False,export_animations=False,export_materials='EXPORT',
                    export_texcoords=True,export_normals=True,export_cameras=False,export_lights=False)
         check('FINISHED' in result and path.is_file() and path.stat().st_size>128,'No GLB was exported')
+        return glb_summary(path,bases)
     finally:
         bpy.data.objects.remove(obj,do_unlink=True)
         bpy.data.meshes.remove(dup)
@@ -376,8 +446,8 @@ def save_graph(a,parts,dest,glb=None,slot=None,budget=None):
         slide(a,0.)
         check(bbox(evaluate(a))==before,'Assembly did not reset')
     if glb:
-        export_glb(a,glb,slot)
-        info['export']=dict(file=glb.name,sha256=digest(glb),packed_slot=slot)
+        details=export_glb(a,glb,slot)
+        info['export']=dict(file=glb.name,sha256=digest(glb),packed_slot=slot,**details)
     if dest:
         layout(a,info['bounds'])
         bpy.context.scene['Parts Workshop']='Select Assembly and vary Explode in the modifier. Edit the individual inputs under Parts. Export with Explode set to zero.'
@@ -408,16 +478,30 @@ def main(argv):
     info={'source':file.name,'sourceSha256':sha,'blender':bpy.app.version_string}
     if args.action=='inspect':
         info['objects']=[]
-        for o in choose(args.objects):
+        workshop=not args.objects and any(o.get('WorkshopControl') for o in bpy.context.scene.objects)
+        if workshop:
+            a,selected=find_assembly()
+            info['assembly']=a.name
+        else:selected=choose(args.objects)
+        for o in selected:
             groups=buckets(o,args.by)
             extents={}
             for name,ids in groups.items():
                 points={i for j in ids for i in o.data.polygons[j].vertices}
                 extents[name]=bounds([o.matrix_world@o.data.vertices[i].co for i in points])
-            info['objects'].append(dict(mesh_summary(o),regions={k:len(v) for k,v in groups.items()},regionBounds=extents))
+            row=dict(mesh_summary(o),regions={k:len(v) for k,v in groups.items()},regionBounds=extents)
+            if workshop:
+                row.update(part=o[TAG],design=o.get('WorkshopDesign','Original'),
+                           usedMaterials=sorted({o.material_slots[p.material_index].material.name
+                               for p in o.data.polygons if p.material_index<len(o.material_slots)
+                               and o.material_slots[p.material_index].material}))
+            info['objects'].append(row)
         check(info['objects'],'No visible input meshes')
     else:
-        if args.action=='split':a,parts=workbench(choose(args.objects),args.by,aliases,args.max_parts)
+        if args.action=='split':
+            check(not any(o.get('WorkshopControl') for o in bpy.context.scene.objects),
+                  'This file is already a Workshop. Use inspect, a surface recipe or assemble.')
+            a,parts=workbench(choose(args.objects),args.by,aliases,args.max_parts)
         else:a,parts=find_assembly()
         if recipe:refine(parts,recipe)
         # Workspaces can be saved during a fit review with some inputs visible.

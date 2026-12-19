@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Finish review · Blender Parts Workshop</title>
+<style>
+:root{color-scheme:dark;--paper:#f0f3f1;--muted:#a9b5b2;--line:#36403f;--accent:#92e3c2;--warn:#ffd08c;--panel:#1b2223}
+*{box-sizing:border-box}
+body{margin:0;background:#101516;color:var(--paper);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+main{width:min(1520px,96%);margin:18px auto 42px}
+header,.row,.toolbar,.meta,.buttons,.chips{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.toolbar,.meta{justify-content:space-between}
+header{margin-bottom:18px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,2.6vw,34px);line-height:1.15;letter-spacing:-.03em;font-weight:600}
+h2{font-size:17px;font-weight:600}
+.sub,.eyebrow,small{font-size:13px;color:var(--muted)}
+.eyebrow{font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.13em;font-size:11px;margin:0 0 7px}
+a{color:var(--accent);text-underline-offset:3px}
+button,input,select{font:inherit;color:var(--paper);border:1px solid var(--line);border-radius:7px;background:#1a2223;padding:8px 12px}
+button{cursor:pointer;line-height:1.12;font-size:14px}
+button:hover{background:#324141}
+button[aria-pressed=true]{color:#102d25;background:var(--accent);border-color:var(--accent);font-weight:600}
+:focus-visible{outline:2px solid #ffd08c;outline-offset:3px}
+[hidden]{display:none!important}
+.buttons{gap:6px}
+.toolbar{padding:10px 0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,25%);gap:20px;align-items:start}
+#plate{border-radius:12px;overflow:hidden;background:#090e0e;isolation:isolate;border:1px solid var(--line);position:relative;display:grid;place-items:center}
+#plate.gray img{filter:grayscale(100%)}
+#photo{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:contain}
+#peer{position:absolute;inset:0;display:grid;place-items:center;clip-path:inset(0 calc(100% - var(--cut,50%)) 0 0)}
+#peer img{width:100%;height:100%;object-fit:contain}
+#plate.small img{object-fit:scale-down}
+#plate.small{background:repeating-linear-gradient(45deg,#161c1d,#161c1d 8px,#141a1b 8px,#141a1b 16px)}
+#mask{position:absolute;inset:0}
+#bar{position:absolute;left:var(--cut,50%);top:0;height:100%;width:2px;background:#fff;box-shadow:0 0 4px #000;pointer-events:none}
+#bar:after{content:"↔";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--paper);color:#182321;border-radius:100%;font-size:18px;padding:5px 8px}
+#slide{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+#mask:focus-within #bar{background:var(--accent);width:3px}
+.tag{position:absolute;top:12px;padding:4px 9px;border-radius:5px;background:#0b1415de;color:white;font-size:13px;pointer-events:none}
+#l{left:12px}#r{right:12px}
+.meta{padding:13px 0;gap:12px;font-size:13px;color:var(--muted)}
+#guidance{margin-top:5px;max-width:84ch;color:#c5d0ce}
+aside{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-wrap:anywhere;min-width:0}
+aside .row{justify-content:space-between}
+#summary{padding:8px 0 14px}
+#filter{width:100%;background:#0e1516;margin:7px 0}
+#slots{width:100%;font-size:14px;padding:6px;max-width:100%}
+#name{font-size:19px;letter-spacing:-.02em;margin-top:16px;line-height:1.3}
+#swatches{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}
+.swatch{width:74px;font:11px/1.7 ui-monospace,monospace;text-align:center;border-radius:4px;overflow:hidden;color:var(--paper);border:1px solid var(--line)}
+.swatch div{height:28px}
+#values{gap:6px;padding:12px 0 3px}
+.pill{display:inline-block;background:#283332;padding:4px 8px;border-radius:4px;font-size:13px}
+.map{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.map strong{font-weight:600}
+.warn{color:var(--warn)}
+#alerts p{margin:10px 0}
+footer{border-top:1px solid var(--line);margin-top:22px;padding-top:14px;color:var(--muted);font-size:13px}
+@media(max-width:940px){.grid{grid-template-columns:1fr}main{width:94%}#guidance{margin-top:0}.toolbar{margin-top:0}button{padding:8px 11px}aside{margin-top:0}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="eyebrow">Blender Parts Workshop</div><h1>Finish review</h1></div>
+<div class="buttons" id="versions" aria-label="Model versions"></div>
+</header>
+<div class="toolbar" id="tools">
+<div id="angles" class="buttons" aria-label="Camera and light"></div>
+<div class="buttons"><button id="gray" aria-pressed="false">Grayscale</button>
+<button id="split" aria-pressed="false">Compare</button><select id="side" aria-label="Left side of comparison"></select></div>
+</div>
+<div class="grid">
+<section>
+<div id="plate">
+<img id="photo" alt="Selected model">
+<div id="peer" hidden><img id="photo2" alt="Comparison model"></div>
+<div id="mask" hidden><div id="bar"></div><input id="slide" type="range" min="0" max="1000" value="500" aria-label="Move comparison divider">
+<span class="tag" id="l"></span><span class="tag" id="r"></span></div>
+</div>
+<div class="meta"><span id="settings"></span><a id="open" target="_blank" rel="noopener">Full resolution ↗</a></div>
+<p id="guidance"></p>
+</section>
+<aside>
+<div class="row"><h2>Surfaces</h2><button id="warnings" aria-pressed="false">Flagged</button></div>
+<p class="sub" id="summary"></p>
+<label for="filter" class="eyebrow">Part or material</label>
+<input id="filter" type="search" placeholder="Search used slots">
+<select id="slots" aria-label="Used materials"></select>
+<div id="info"><h2 id="name"></h2><div class="sub" id="part"></div>
+<div class="warn" id="alerts"></div>
+<div id="values" class="chips"></div>
+<div id="swatches"></div><p class="sub" id="source"></p><div id="textures"></div></div>
+</aside>
+</div>
+<footer><span id="meta"></span> · <a href="Surfaces.json">Full surface data</a>
+<p>Inspect highlight continuity and seams in the target renderer. Density is area-weighted over each mapped slot. Repeated and mirrored UVs can be intentional. The checks do not certify fit, overlap, cost or artistic quality.</p></footer>
+</main>
+<script type="application/json" id="data">__SURFACES__</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('data').textContent);
+const $=id=>document.getElementById(id);
+const versions=data.versions;
+const titles={current:'Current',before:'Original',export:'GLB reimport'};
+const labels={studio:'Studio',strip:'Strip lights',detail:'Close-up',distance:'Distance',clay:'Clay',zebra:'Reflection bands'};
+const hints={
+studio:'Check the main color, trim and focal accent together. Toggle grayscale to see whether the important shapes still separate.',
+strip:'Follow a single reflection across the surface. Look for ripples, repeated noise, chipped seams and changes in gloss.',
+clay:'Check the silhouette, edge thickness and gaps without paint or relief. Intentional creases should stay crisp.',
+zebra:'These bands reflect the shading normals without the material textures. Look for a sudden bend within one smooth panel. Expect breaks at hard corners.',
+distance:'Shown at native pixel size where space allows. Check silhouette and color hierarchy. This is a fixed Blender camera, not an engine capture.',
+detail:'Check the selected area in context. Look for texture stretching, mirrored lettering and pinched highlights.'};
+let active=0, angle=Object.keys(versions[0].frames)[0], compare=false, gray=false, flagged=false;
+const fmt=n=>n.toLocaleString('en-US');
+function put(parent,tag,text,cls=''){
+ const e=document.createElement(tag);e.className=cls;e.textContent=text;parent.appendChild(e);return e;
+}
+function pressed(btn,on){btn.setAttribute('aria-pressed',String(on))}
+function populate(){
+ const item=versions[active], query=$('filter').value.toLowerCase(), selection=$('slots').value;
+ const n=item.surfaces.filter(s=>s.warnings.length).length;
+ $('summary').textContent=fmt(item.triangles)+' triangles · '+item.surfaces.length+' used slots';
+ $('warnings').textContent='Flagged '+n;
+ $('slots').replaceChildren();
+ item.surfaces.forEach((s,i)=>{
+  if(flagged&&!s.warnings.length)return;
+  if(!(s.part+' '+s.material).toLowerCase().includes(query))return;
+  $('slots').add(new Option((s.warnings.length?'!  ':'')+s.part+' / '+(s.material||'No material'),i));
+ });
+ if(Array.from($('slots').options).some(o=>o.value===selection))$('slots').value=selection;
+ if(!$('slots').options.length)$('slots').add(new Option('No matching surfaces',''));
+ showSlot();
+}
+function showSlot(){
+ const id=$('slots').value;
+ $('info').hidden=id==='';
+ if(id==='')return;
+ const s=versions[active].surfaces[Number(id)], c=s.constants;
+ $('name').textContent=s.material||'No material';
+ $('part').textContent=s.part+' · slot '+s.slot+' · '+fmt(s.faces)+' faces';
+ for(const key of ['alerts','values','swatches','textures'])$(key).replaceChildren();
+ for(const w of s.warnings)put($('alerts'),'p',w);
+ for(const [key,value] of Object.entries(c)){
+   if(key==='Base Color'||(key==='Coat Roughness'&&!c['Coat Weight']))continue;
+   put($('values'),'span',key+'  '+value,'pill');
+ }
+ const albedo=s.images.find(im=>im.channel==='Base Color');
+ const colors=albedo?.sourceSwatches || (c['Base Color']?[c['Base Color']]:[]);
+ for(const code of colors){
+   const el=put($('swatches'),'div','','swatch');
+   put(el,'div','').style.backgroundColor=code;
+   put(el,'span',code);
+ }
+ $('source').textContent=colors.length?(albedo?'Sampled source colors before tint and lighting.':'Base color in sRGB before lighting.'):'';
+ for(const im of s.images){
+   const el=put($('textures'),'div','','map');
+   put(el,'strong',im.channel+(im.normalStrength!=null?' × '+im.normalStrength:''));
+   put(el,'div',im.name,'sub');
+   put(el,'div',im.pixels.join(' × ')+' · '+im.space+' · '+(im.packed?'packed':'external'),'sub');
+   if(im.uv){
+     const u=im.uv;let detail=u.layer;
+     if(u.pxPerMetreP10P50P90)detail+=' · '+Math.round(u.pxPerMetreP10P50P90[1])+' px/m median · '+u.stretchP95.toFixed(2)+'× stretch at P95';
+     put(el,'div',detail,'sub');
+   }
+ }
+}
+function refresh(){
+ const main=versions[active];
+ $('meta').textContent='Blender '+data.blender+' · '+main.name+' · '+main.sha256.slice(0,12);
+ Array.from($('versions').children).forEach((el,i)=>pressed(el,active===i));
+ if(!angle){
+   $('tools').hidden=$('plate').hidden=$('open').hidden=true;
+   $('guidance').textContent='Surface inspection only. Review the warnings and check the asset under neutral light before delivery.';
+   return;
+ }
+ const frame=main.frames[angle];
+ for(const item of $('angles').children)pressed(item,item.value===angle);
+ $('photo').src=$('open').href=frame.file;
+ $('photo').alt=titles[main.label]+' · '+labels[angle];
+ $('plate').classList.toggle('small',angle==='distance');
+ $('plate').classList.toggle('gray',gray);
+ $('settings').textContent=frame.width+' × '+frame.height+' px · '+data.transform+' · '+data.exposure+' EV · '+data.samples+' samples';
+ $('guidance').textContent=(data.detail&&['detail','zebra'].includes(angle)?data.detail+' · ':'')+hints[angle];
+ $('peer').hidden=$('mask').hidden=$('side').hidden=!compare;
+ $('split').hidden=versions.length<2;
+ pressed($('split'),compare);pressed($('gray'),gray);
+ if(compare){
+   const selection=$('side').value;
+   $('side').replaceChildren();
+   versions.forEach((v,i)=>{if(i!==active)$('side').add(new Option(titles[v.label],i))});
+   if(selection!==''&&Number(selection)!==active)$('side').value=selection;
+   const left=versions[Number($('side').value)];
+   $('photo2').src=left.frames[angle].file;
+   $('photo2').alt=titles[left.label]+' · '+labels[angle];
+   $('l').textContent=titles[left.label];
+   $('r').textContent=titles[main.label];
+ }
+}
+versions.forEach((v,i)=>{
+ const b=put($('versions'),'button',titles[v.label]);
+ b.onclick=()=>{active=i;$('slots').replaceChildren();populate();refresh()};
+});
+for(const k of Object.keys(versions[0].frames)){
+ const b=put($('angles'),'button',labels[k]);b.value=k;
+ b.onclick=()=>{angle=k;refresh()};
+}
+$('gray').onclick=()=>{gray=!gray;refresh()};
+$('split').onclick=()=>{compare=!compare;refresh()};
+$('side').onchange=refresh;
+$('slide').oninput=()=>$('plate').style.setProperty('--cut',Number($('slide').value)/10+'%');
+$('filter').oninput=populate;$('slots').onchange=showSlot;
+$('warnings').onclick=()=>{flagged=!flagged;pressed($('warnings'),flagged);populate()};
+populate();refresh();
+</script>
+</body>
+</html>

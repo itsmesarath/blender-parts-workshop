@@ -1,4 +1,4 @@
 interface:
   display_name: "Blender Parts Workshop"
-  short_description: "Split, refine and reassemble editable Blender assets"
-  default_prompt: "Use $blender-parts to separate my model into editable parts, improve the selected pieces and validate the reassembled asset."
+  short_description: "Fit vehicle glass, refine parts and verify PBR finishes"
+  default_prompt: "Use $blender-parts to refine my model on a copy. Measure openings, fit glass and trim where needed, preserve the artwork and compare the reassembled asset and GLB in the target renderer."

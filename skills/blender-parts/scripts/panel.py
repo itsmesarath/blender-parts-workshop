@@ -1,10 +1,13 @@
 """Parts Workshop. Optional session-local sidebar for Blender 5.3. No preference writes."""
 from pathlib import Path
 import bpy,sys,importlib.util
-from bpy.props import StringProperty,EnumProperty,IntProperty,BoolProperty,PointerProperty
+from bpy.props import StringProperty,EnumProperty,IntProperty,BoolProperty,PointerProperty,FloatProperty,FloatVectorProperty
 spec=importlib.util.spec_from_file_location('blender_parts_workshop',Path(__file__).with_name('workshop.py'))
 w=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(w)
+spec=importlib.util.spec_from_file_location('blender_parts_pbr',Path(__file__).with_name('pbr.py'))
+pbr=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pbr)
 
 def piece_at(i):
     body,parts=w.find_assembly()
@@ -45,7 +48,7 @@ def focus(context,body,parts,edit=None,context_meshes=False,frame=False):
                 with context.temp_override(region=reg):
                     if bpy.ops.view3d.view_selected.poll():bpy.ops.view3d.view_selected(use_all_regions=False)
 
-def change(context,index,existing=None,label=None):
+def change(context,index,existing=None,label=None,finish=None):
     body,parts,p=piece_at(index)
     focus(context,body,parts)
     if existing is None:
@@ -58,8 +61,12 @@ def change(context,index,existing=None,label=None):
         alt['WorkshopDesign']=label
         alt['WorkshopChecked']=False
         # Separate material settings while continuing to share the source texture images.
-        for slot in alt.material_slots:
-            if slot.material:slot.material=slot.material.copy()
+        used={face.material_index for face in alt.data.polygons}
+        for i,slot in enumerate(alt.material_slots):
+            if slot.material and i in used:
+                slot.material=pbr.copy_material(slot.material)
+                if finish and finish[0]==i:
+                    pbr.connect(slot.material,{},**finish[1])
     else:
         alt=bpy.data.objects.get(existing)
         w.check(alt in versions(p) and alt!=p,'Missing or unrelated alternative')
@@ -75,7 +82,7 @@ def change(context,index,existing=None,label=None):
         node.inputs['Object'].default_value=p
         context.view_layer.update()
         raise
-    focus(context,bb,pp,alt if existing is None else None,False,True)
+    focus(context,bb,pp,alt if existing is None and not finish else None,False,True)
 def ready(context):
     return context.window_manager.blender_parts
 class BWP_Settings(bpy.types.PropertyGroup):
@@ -146,6 +153,103 @@ class BWP_OT_design(BWP_Action,bpy.types.Operator):
         change(context,s.index,label=self.label.strip())
         s.note='Edit the new mesh. Other designs are retained.'
 
+class BWP_MT_finish(bpy.types.Menu):
+    bl_idname='BWP_MT_finish'
+    bl_label='Choose a material'
+    def draw(self,context):
+        p=piece_at(ready(context).index)[2]
+        self.layout.operator_context='INVOKE_DEFAULT'
+        used={poly.material_index for poly in p.data.polygons}
+        found=False
+        for i,slot in enumerate(p.material_slots):
+            if i not in used or not slot.material:continue
+            found=True
+            op=self.layout.operator('workshop.finish',text=slot.material.name,icon='MATERIAL')
+            op.slot=i
+            op.target=p.name
+        if not found:self.layout.label(text='Assign a material first.',icon='INFO')
+
+
+class BWP_OT_finish(BWP_Action,bpy.types.Operator):
+    bl_idname='workshop.finish'
+    bl_label='Try finish on a new design'
+    bl_description='Keep the old surface and change one used material on a separate design'
+    slot:IntProperty(default=-1,options={'HIDDEN'})
+    target:StringProperty(options={'HIDDEN'})
+    label:StringProperty(name='Design',default='Finish')
+    preset:EnumProperty(name='Surface',items=[('keep','Keep settings','Edit individual settings only')]+[
+        (k,v[0],'Set unlinked parameters and keep texture connections') for k,v in pbr.PRESETS.items()])
+    paint:BoolProperty(name='Change color')
+    pigment:FloatVectorProperty(name='Color',subtype='COLOR',size=3,min=0,max=1,default=(1.,1.,1.))
+    adjust:BoolProperty(name='Set roughness')
+    roughness:FloatProperty(name='Roughness',min=0,max=1,default=.34)
+    relief:BoolProperty(name='Set normal strength')
+    strength:FloatProperty(name='Strength',min=0,max=1,default=.3)
+
+    def source(self,context):
+        p=piece_at(ready(context).index)[2]
+        w.check(not self.target or p.name==self.target,'The selection changed. Pick a material again.')
+        w.check(0<=self.slot<len(p.material_slots) and any(f.material_index==self.slot for f in p.data.polygons),
+                'Choose a used material slot')
+        mat=p.material_slots[self.slot].material
+        return p,mat,pbr.surface.shader_for(mat)
+
+    def invoke(self,context,event):
+        try:
+            p,mat,shader=self.source(context)
+        except (ValueError,RuntimeError,KeyError) as exc:
+            self.report({'ERROR'},str(exc))
+            return {'CANCELLED'}
+        self.label='Finish '+str(len(versions(p)))
+        pin=shader.inputs['Base Color']
+        self.pigment=(1.,1.,1.) if pin.is_linked else pin.default_value[:3]
+        self.roughness=shader.inputs['Roughness'].default_value
+        return context.window_manager.invoke_props_dialog(self,width=360)
+
+    def draw(self,context):
+        ui=self.layout
+        p,mat,shader=self.source(context)
+        ui.label(text=mat.name,icon='MATERIAL')
+        ui.prop(self,'label')
+        ui.prop(self,'preset')
+        if self.preset!='keep':
+            keys=('Metallic','Roughness','Coat Weight','Coat Roughness')
+            settings=[f'{k} {v:g}' for k,v in zip(keys,pbr.PRESETS[self.preset][1:])
+                      if not shader.inputs[k].is_linked]
+            for i in range(0,len(settings),2):
+                ui.label(text='   /   '.join(settings[i:i+2]))
+        base=shader.inputs['Base Color']
+        if not base.is_linked or base.links[0].from_node.type=='TEX_IMAGE':
+            ui.prop(self,'paint',text='Tint the entire image' if base.is_linked else 'Change base color')
+            if self.paint:
+                row=ui.row()
+                row.prop(self,'pigment',text='')
+                row.label(text=pbr.surface.srgb(self.pigment))
+        if not shader.inputs['Roughness'].is_linked:
+            ui.prop(self,'adjust')
+            if self.adjust:ui.prop(self,'roughness',slider=True)
+        normal=shader.inputs['Normal']
+        if normal.is_linked and normal.links[0].from_node.type=='NORMAL_MAP':
+            ui.prop(self,'relief')
+            if self.relief:ui.prop(self,'strength',slider=True)
+        ui.label(text='Existing maps stay connected.',icon='INFO')
+
+    def perform(self,context):
+        p,mat,shader=self.source(context)
+        opts={}
+        if self.preset!='keep':opts['preset']=self.preset
+        if self.paint:
+            key='tint' if shader.inputs['Base Color'].is_linked else 'color'
+            opts[key]=pbr.surface.srgb(self.pigment)
+        if self.relief:opts['strength']=self.strength
+        if self.adjust:opts['roughness']=self.roughness
+        w.check(opts,'Choose a finish or an adjustment')
+        s=ready(context)
+        pbr._plan(mat,{},opts)
+        change(context,s.index,label=self.label.strip(),finish=(self.slot,opts))
+        s.note='New finish. Save As to keep it.'
+
+
 class BWP_OT_switch(BWP_Action,bpy.types.Operator):
     bl_idname='workshop.switch'
     bl_label='Use alternative'
@@ -195,6 +299,38 @@ class BWP_OT_export(BWP_Action,bpy.types.Operator):
         body,info=review(context)
         w.export_glb(body,dest)
         self.report({'INFO'},'Saved '+dest.name)
+class BWP_OT_glazing(BWP_Action,bpy.types.Operator):
+    bl_idname='workshop.glazing'
+    bl_label='Fit glass copy'
+    bl_description='Choose a measured JSON profile. Fit the saved assembly in a new sibling folder without replacing this session'
+    bl_options={'REGISTER'}
+    filepath:StringProperty(name='Glazing profile',subtype='FILE_PATH')
+    filter_glob:StringProperty(default='*.json',options={'HIDDEN'})
+    def invoke(self,context,event):
+        self.filepath=bpy.path.abspath('//')
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+    def perform(self,context):
+        import subprocess,json
+        body,parts=w.find_assembly()
+        w.check(bpy.data.filepath and not bpy.data.is_dirty,'Save a working copy with the latest changes first')
+        source=Path(bpy.data.filepath).resolve()
+        recipe=Path(bpy.path.abspath(self.filepath)).resolve()
+        w.check(recipe.is_file() and recipe.suffix.lower()=='.json','Choose the measured JSON profile')
+        dest=next((source.with_name(f'{source.stem}-Glass-{n:02d}') for n in range(1,1000)
+                   if not source.with_name(f'{source.stem}-Glass-{n:02d}').exists()),None)
+        w.check(dest,'No free output folder')
+        cmd=[bpy.app.binary_path,'-b','--factory-startup','--disable-autoexec','--offline-mode',
+             '--python-exit-code','1','--python',str(Path(__file__).with_name('glazing.py').resolve()),
+             '--',str(source),str(recipe),str(dest)]
+        proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding='utf-8',errors='replace',
+                            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        errors=[s for s in proc.stdout.splitlines() if 'Error:' in s and not s.startswith('Error: script failed')]
+        w.check(proc.returncode==0 and (dest/'Fit.json').is_file(),
+                errors[-1][:210] if errors else 'Glass fit failed. Check the source scale, names and JSON')
+        fit=json.loads((dest/'Fit.json').read_text(encoding='utf-8'))
+        context.window_manager.blender_parts.note=f"{len(fit['panes'])} fitted • {dest.name}"
+        self.report({'INFO'},'Saved '+str(dest/'Fitted.blend'))
 class BWP_PT_panel(bpy.types.Panel):
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
@@ -237,10 +373,16 @@ class BWP_PT_panel(bpy.types.Panel):
         row.operator('workshop.focus',text='Isolate',icon='HIDE_OFF').view='PART'
         row.operator('workshop.focus',text='Check fit',icon='MOD_WIREFRAME').view='FIT'
         b.operator('workshop.design',icon='DUPLICATE')
+        b.menu('BWP_MT_finish',text='Try a finish',icon='MATERIAL')
+        b.prop(context.space_data.shading,'type',text='View')
         for q in versions(p):
             if q!=p:b.operator('workshop.switch',text='Use '+q.get('WorkshopDesign','Original'),icon='FILE_REFRESH').target=q.name
         b.operator('workshop.mark',text='Reviewed' if p.get('WorkshopChecked') else 'Mark reviewed',icon='CHECKBOX_HLT' if p.get('WorkshopChecked') else 'CHECKBOX_DEHLT')
         box=ui.box()
+        if 'WorkshopGlazing' in body:
+            box.label(text='Fitted glazing • editable',icon='CHECKMARK')
+        else:
+            box.operator('workshop.glazing',text='Fit glass copy…',icon='MOD_CURVE')
         box.prop(s,'budget')
         row=box.row(align=True)
         row.operator('workshop.check',text='Check',icon='CHECKMARK')
@@ -255,7 +397,7 @@ class BWP_PT_panel(bpy.types.Panel):
             op.index=i;op.view='PART'
 
 
-CLASSES=[BWP_Settings,BWP_OT_split,BWP_OT_focus,BWP_OT_design,BWP_OT_switch,BWP_OT_mark,BWP_OT_check,BWP_OT_export,BWP_PT_panel]
+CLASSES=[BWP_Settings,BWP_OT_split,BWP_OT_focus,BWP_OT_design,BWP_MT_finish,BWP_OT_finish,BWP_OT_switch,BWP_OT_mark,BWP_OT_check,BWP_OT_export,BWP_OT_glazing,BWP_PT_panel]
 def register():
     for cls in CLASSES:bpy.utils.register_class(cls)
     bpy.types.WindowManager.blender_parts=PointerProperty(type=BWP_Settings)
