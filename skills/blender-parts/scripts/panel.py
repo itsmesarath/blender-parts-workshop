@@ -61,7 +61,7 @@ def change(context,index,existing=None,label=None,finish=None):
         alt['WorkshopDesign']=label
         alt['WorkshopChecked']=False
         # Separate material settings while continuing to share the source texture images.
-        used={face.material_index for face in alt.data.polygons}
+        used=pbr.used_slots(p)
         for i,slot in enumerate(alt.material_slots):
             if slot.material and i in used:
                 slot.material=pbr.copy_material(slot.material)
@@ -89,6 +89,8 @@ class BWP_Settings(bpy.types.PropertyGroup):
     split:EnumProperty(name='Separate by',items=[('objects','Objects','One part per object'),
         ('materials','Materials','Use existing material slots'),('groups','Vertex groups','Every vertex in a face needs the same owner'),
         ('shells','Shells','Trace edges across UV splits'),('islands','Islands','Use connected faces')],default='objects')
+    keep_cages:BoolProperty(name='Keep modeling cages',default=False,
+        description='Copy whole meshes with local Mirror, Bevel, Solidify and Subdivision Surface modifiers')
     index:IntProperty(default=0,min=0)
     search:StringProperty(name='Filter parts',options={'TEXTEDIT_UPDATE'})
     budget:IntProperty(name='Triangle limit',min=0,default=0,description='Zero disables the export ceiling')
@@ -113,7 +115,7 @@ class BWP_OT_split(BWP_Action,bpy.types.Operator):
         w.check(not any(o.get('WorkshopControl') for o in context.scene.objects),'Use one assembly per scene')
         chosen=[o for o in context.selected_objects if o.type=='MESH' and o.visible_get() and len(o.data.polygons)]
         w.check(chosen and len(chosen)==len(context.selected_objects),'Select static meshes only')
-        body,parts=w.workbench(chosen,s.split,adjust_ui=False)
+        body,parts=w.workbench(chosen,s.split,adjust_ui=False,keep_cages=s.split=='objects' and s.keep_cages)
         s.index=0;s.search='';s.note=f'{len(parts)} parts. Use Save As to keep a copy.'
         focus(context,body,parts,frame=True)
 
@@ -159,7 +161,7 @@ class BWP_MT_finish(bpy.types.Menu):
     def draw(self,context):
         p=piece_at(ready(context).index)[2]
         self.layout.operator_context='INVOKE_DEFAULT'
-        used={poly.material_index for poly in p.data.polygons}
+        used=pbr.used_slots(p)
         found=False
         for i,slot in enumerate(p.material_slots):
             if i not in used or not slot.material:continue
@@ -189,7 +191,7 @@ class BWP_OT_finish(BWP_Action,bpy.types.Operator):
     def source(self,context):
         p=piece_at(ready(context).index)[2]
         w.check(not self.target or p.name==self.target,'The selection changed. Pick a material again.')
-        w.check(0<=self.slot<len(p.material_slots) and any(f.material_index==self.slot for f in p.data.polygons),
+        w.check(0<=self.slot<len(p.material_slots) and self.slot in pbr.used_slots(p),
                 'Choose a used material slot')
         mat=p.material_slots[self.slot].material
         return p,mat,pbr.surface.shader_for(mat)
@@ -342,6 +344,7 @@ class BWP_PT_panel(bpy.types.Panel):
         if not any(o.get('WorkshopControl') for o in context.scene.objects):
             ui.label(text='Select static meshes to begin.')
             ui.prop(s,'split')
+            if s.split=='objects':ui.prop(s,'keep_cages')
             ui.operator('workshop.split',icon='GEOMETRY_NODES')
             ui.label(text='Use Save As for a new copy.')
             return

@@ -1,6 +1,27 @@
 # Blender Parts Workshop
 
-A Codex skill for splitting static Blender and glTF meshes into editable parts. An ordinary Geometry Nodes modifier puts them back together. Drag **Explode** to check the joins or open a single part to try another design.
+A Codex skill for building and refining static Blender and glTF models as editable parts. A Geometry Nodes modifier puts them back together. Drag **Explode** to check the joins or open a single part to try another design.
+
+> [!IMPORTANT]
+> **[How we build our models with Codex subagents](docs/workflow.md)**
+>
+> One lead assembles the model. Five specialist roles cover measurements, bodywork, glass, finishes and independent surface inspection. See [the prompts and handoffs](docs/workflow.md#run-the-team) and [the grille gap our inspector caught](docs/workflow.md#the-grille-gap).
+
+## Start with the team workflow
+
+[Install the skill](#install-the-skill), attach your references and any existing model, then give Codex a brief like this.
+
+```text
+$blender-parts Use subagents to build a static coupe from my references.
+Check the drawings and lock the wheel centres, scale and camera first.
+Give bodywork and glass separate files and one shared opening profile.
+Have a finish specialist develop the paint and graphics. Assemble a copy,
+then have the dimensions and surface reviewers check the same revision.
+Fix and recheck any defects. Return Workshop.blend and Assembled.glb.
+Compare the reimport with the assembly and list any untested checks.
+```
+
+For a solo build, use [the same review passes](skills/blender-parts/references/design-review.md). To try the complete scripted example without Codex, [rebuild Kestrel 09](#rebuild-kestrel-09).
 
 ## Jackal 09 · One mesh, 45 editable parts
 
@@ -42,6 +63,25 @@ on its local Y axis, then reassemble and check the exported GLB.
 ```
 
 See the [skill guide](skills/blender-parts/SKILL.md) for material, island, object and shell splitting, face assignments and edit parameters. Use a rig-aware workflow for skeletons, shape keys and animation.
+
+## Keep a car body editable
+
+Follow [car bodywork and wheels](skills/blender-parts/references/car-bodywork.md) to register blueprint views, shape the wheel arches and intakes, and control reflections with weighted bevels. For a static half-body with local Mirror, Bevel, Solidify and Subdivision Surface modifiers, choose **Objects → Keep modeling cages** in the Parts sidebar. Each object keeps its editable cage and modifier stack. The triangle check and GLB use the full viewport surface.
+
+Before a vehicle rebuild, [register the drawings and assign the review roles](skills/blender-parts/references/design-review.md). The offline drawing checker tests uniform scale, reading uncertainty and handedness from marked points.
+
+For curved frames, grilles, guards, wheel sectors and repeat spacing, follow [precision geometry](skills/blender-parts/references/precision.md). The NumPy helper constructs matched profiles and measures the finished cuts. The geometry test builds a curved aperture and checks its mesh in Blender.
+
+Use [panel fit and topology](skills/blender-parts/references/panel-fit.md) to carry a reflection across a shut line, finish the returns and fit a door jamb. The optional topology report separates the original cage from the surface produced by the modifiers.
+
+```sh
+blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python skills/blender-parts/scripts/workshop.py -- split Car.blend --by objects --keep-cages --out build/body
+blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python skills/blender-parts/scripts/workshop.py -- inspect build/body/Workshop.blend --topology --out build/panel-review
+blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python tests/cages.py -- build/cage-tests
+python -B tests/drawings.py
+blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python tests/part_geometry.py -- build/precision-tests
+blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python tests/panels.py -- build/panel-tests
+```
 
 ## Fit vehicle glass
 

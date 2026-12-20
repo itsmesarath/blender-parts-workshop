@@ -6,6 +6,7 @@ import bpy, bmesh
 from mathutils import Vector as V, Matrix
 
 TAG='WorkshopPart'
+MIN_TRIANGLE_AREA=1e-13
 def check(cond,why):
     if not cond: raise ValueError(why)
 def digest(file):
@@ -31,6 +32,35 @@ def mesh_summary(obj):
                 bounds=bbox(obj),uv=[u.name for u in m.uv_layers],
                 materials=[s.name if s else None for s in m.materials],
                 groups=[g.name for g in obj.vertex_groups],modifiers=[q.type for q in obj.modifiers])
+def topology(mesh):
+    """Read mesh connectivity without welding seams or triangulating the cage."""
+    bm=bmesh.new(use_operators=False)
+    try:
+        bm.from_mesh(mesh)
+        counts=dict.fromkeys(('triangleFaces','quadFaces','ngonFaces','interiorPoles',
+                             'looseVertices','wireEdges','boundaryEdges','multiFaceEdges',
+                             'windingConflicts'),0)
+        samples={}
+        def record(key,index):
+            counts[key]+=1
+            if counts[key]<=8:samples.setdefault(key,[]).append(index)
+        for i,face in enumerate(bm.faces):
+            sides=len(face.verts)
+            if sides==4:counts['quadFaces']+=1
+            else:record('triangleFaces' if sides==3 else 'ngonFaces',i)
+        for i,edge in enumerate(bm.edges):
+            if edge.is_wire:record('wireEdges',i)
+            elif edge.is_boundary:record('boundaryEdges',i)
+            elif not edge.is_manifold:record('multiFaceEdges',i)
+            elif not edge.is_contiguous:record('windingConflicts',i)
+        for i,vert in enumerate(bm.verts):
+            valence=len(vert.link_edges)
+            if not valence:record('looseVertices',i)
+            elif valence!=4 and not vert.is_boundary and vert.is_manifold:
+                record('interiorPoles',i)
+        return dict(counts,samples=samples)
+    finally:bm.free()
+
 def source(file):
     check(file.is_file(),f'Missing input {file}')
     if file.suffix.lower()=='.blend':
@@ -89,10 +119,16 @@ def buckets(o,mode):
     groups=defaultdict(list)
     for i,k in enumerate(names):groups[k].append(i)
     return dict(groups)
-def extract(obj,indices,name,collection):
-    piece=bpy.data.objects.new('Edit | '+name,obj.data.copy())
+def extract(obj,indices,name,collection,keep_cage=False):
+    if keep_cage:
+        check(len(indices)==len(obj.data.polygons),'A modifier stack needs the complete cage')
+        piece=obj.copy()
+        piece.data=obj.data.copy()
+        piece.name='Edit | '+name
+    else:
+        piece=bpy.data.objects.new('Edit | '+name,obj.data.copy())
     collection.objects.link(piece)
-    piece.matrix_world=obj.matrix_world.copy()
+    if not keep_cage:piece.matrix_world=obj.matrix_world.copy()
     for g in obj.vertex_groups:
         if not piece.vertex_groups.get(g.name):piece.vertex_groups.new(name=g.name)
     keep=set(indices)
@@ -154,7 +190,7 @@ def graph(parts,assembly,extent):
         delta=item('ShaderNodeVectorMath','Exploded view',213,-90)
         delta.parent=frame
         delta.operation='SCALE'
-        vec=center(bbox(piece))-ctr
+        vec=center(bbox(evaluate(piece) if piece.modifiers else piece))-ctr
         if vec.length<.05*size(extent):
             vec=V((math.sin(i*2.39),math.cos(i*2.39),.12))
         delta.inputs[0].default_value=vec.normalized()*size(extent)*(.31+.095*(i%3))
@@ -172,15 +208,26 @@ def graph(parts,assembly,extent):
     assembly['WorkshopParts']=json.dumps([o[TAG] for o in parts],ensure_ascii=False)
     return mod
 
-def workbench(objects,by,aliases=None,maximum=80,adjust_ui=True):
+def check_cage(o):
+    check(o.visible_get() and not o.parent and not o.data.animation_data and not o.rigid_body,
+          'Use a visible, unparented static modeling cage: '+o.name)
+    for mod in o.modifiers:
+        check(mod.type in {'MIRROR','BEVEL','SOLIDIFY','SUBSURF'},
+              f'Unsupported cage modifier {mod.type} on {o.name}')
+        check(mod.type!='MIRROR' or not mod.mirror_object,
+              'Use a local Mirror plane on '+o.name)
+
+def workbench(objects,by,aliases=None,maximum=80,adjust_ui=True,keep_cages=False):
     """Split once, retain all input faces, and build a linked assembly."""
     check(objects,'Select one or more visible source meshes')
+    check(not keep_cages or by=='objects','Keep modeling cages requires splitting by objects')
     aliases=aliases or {}
     classes=[]
     for o in objects:
-        check(o.type=='MESH' and not o.data.shape_keys and not o.modifiers and not o.constraints and not o.animation_data
+        check(o.type=='MESH' and not o.data.shape_keys and (keep_cages or not o.modifiers) and not o.constraints and not o.animation_data
               and not o.find_armature() and not o.library and not o.data.library,
               'Requires an editable static mesh with no live deformer, animation or linked data. Inspect '+o.name)
+        if keep_cages and o.modifiers:check_cage(o)
         check(all(s.link=='DATA' for s in o.material_slots),'Resolve object material overrides on a copy: '+o.name)
         check(abs(o.matrix_world.to_3x3().determinant())>1e-10,'Singular transform on '+o.name)
         groups=buckets(o,by)
@@ -196,11 +243,18 @@ def workbench(objects,by,aliases=None,maximum=80,adjust_ui=True):
         check(grouped[label][0]==o,'Cannot combine differently transformed objects under '+label)
         grouped[label][1].extend(ids)
     check(0<len(grouped)<=maximum,f'{len(grouped)} parts. Group related regions or adjust --max-parts.')
-    b=bounds([o.matrix_world@v.co for o in objects for v in o.data.vertices])
-    totals=sum(snap(o.data) for o in objects)
+    # Compare against the visible surface before hiding the input half-models.
+    surfaces=[evaluate(o) if o.modifiers else o for o in objects]
+    totals=0
+    for surface in surfaces:
+        totals+=snap(surface.data)
+        if surface.modifiers:
+            check(surface.data.loop_triangles and all(t.area>=MIN_TRIANGLE_AREA for t in surface.data.loop_triangles),
+                  'Empty or degenerate cage surface on '+surface.name)
+    b=bounds([o.matrix_world@v.co for o in surfaces for v in o.data.vertices])
     coll=bpy.data.collections.new('Parts | Edit individually')
     bpy.context.scene.collection.children.link(coll)
-    parts=[extract(o,ids,label,coll) for label,(o,ids) in grouped.items()]
+    parts=[extract(o,ids,label,coll,keep_cages and bool(o.modifiers)) for label,(o,ids) in grouped.items()]
     for o in objects:
         o.hide_set(True);o.hide_render=True
     for p in parts:
@@ -275,7 +329,7 @@ def validate(assembly,parts,unchanged=False):
     check(len(used)==len(m.vertices),'Isolated vertex in the assembly')
     check(len(m.corner_normals)==len(m.loops) and all(.90<n.vector.length<1.10 for n in m.corner_normals),
           'Non-unit or invalid shading normals in the assembly')
-    bad=sum(t.area<1e-13 for t in m.loop_triangles)
+    bad=sum(t.area<MIN_TRIANGLE_AREA for t in m.loop_triangles)
     check(not bad,f'{bad} degenerate triangles in assembly')
     return dict(triangles=actual,originalTriangles=assembly['OriginalTriangles'],bounds=b,
                 originalBounds=json.loads(assembly['OriginalBounds']),uv=sorted(uv),pieces=[
@@ -302,7 +356,9 @@ def refine(parts,recipe):
         if 'scale' in r:
             v=r['scale']
             check(len(v)==3 and min(v)>0,'Expected positive XYZ scales')
-            c=center(bounds([v.co for v in p.data.vertices]))
+            # A half-cage's centre would move the mirror plane during a width edit.
+            mesh=evaluate(p).data if any(m.type=='MIRROR' for m in p.modifiers) else p.data
+            c=center(bounds([v.co for v in mesh.vertices]))
             p.matrix_world=p.matrix_world@Matrix.Translation(c)@Matrix.Diagonal((*v,1.))@Matrix.Translation(-c)
         if 'offset' in r:p.matrix_world=Matrix.Translation(V(r['offset']))@p.matrix_world
         if 'bevel' in r:
@@ -461,6 +517,10 @@ def main(argv):
     p.add_argument('--out',type=Path,required=True,help='A new local output directory')
     p.add_argument('--by',choices=['objects','materials','islands','shells','groups'],default='objects')
     p.add_argument('--objects',nargs='+')
+    p.add_argument('--keep-cages',action='store_true',
+                   help='Split by objects with live local Mirror, Bevel, Solidify and Subdivision Surface modifiers')
+    p.add_argument('--topology',action='store_true',
+                   help='Inspect cage and viewport face types, poles, edge connectivity and winding')
     p.add_argument('--max-parts',type=int,default=80)
     p.add_argument('--rename',type=Path,help='JSON source name to display name')
     p.add_argument('--edits',type=Path,help='JSON per-part design edits')
@@ -468,6 +528,9 @@ def main(argv):
     p.add_argument('--glb',action='store_true')
     p.add_argument('--packed-slot',help='Only for an existing palette shader that decodes UV0')
     args=p.parse_args(argv)
+    check(not args.topology or args.action=='inspect','--topology requires inspect')
+    check(not args.keep_cages or (args.action=='split' and args.by=='objects'),
+          '--keep-cages requires split --by objects')
     file=args.source.resolve(strict=True)
     target=args.out.resolve()
     check(not target.exists(),f'Choose an unused output path. Found {target}')
@@ -490,10 +553,17 @@ def main(argv):
                 points={i for j in ids for i in o.data.polygons[j].vertices}
                 extents[name]=bounds([o.matrix_world@o.data.vertices[i].co for i in points])
             row=dict(mesh_summary(o),regions={k:len(v) for k,v in groups.items()},regionBounds=extents)
+            if args.topology:row['topology']=topology(o.data)
+            surface=o
+            if o.modifiers:
+                surface=evaluate(o)
+                row['viewport']=dict(triangles=snap(surface.data),
+                                     bounds=bbox(surface) if surface.data.vertices else None)
+                if args.topology:row['viewport']['topology']=topology(surface.data)
             if workshop:
                 row.update(part=o[TAG],design=o.get('WorkshopDesign','Original'),
                            usedMaterials=sorted({o.material_slots[p.material_index].material.name
-                               for p in o.data.polygons if p.material_index<len(o.material_slots)
+                               for p in surface.data.polygons if p.material_index<len(o.material_slots)
                                and o.material_slots[p.material_index].material}))
             info['objects'].append(row)
         check(info['objects'],'No visible input meshes')
@@ -501,7 +571,7 @@ def main(argv):
         if args.action=='split':
             check(not any(o.get('WorkshopControl') for o in bpy.context.scene.objects),
                   'This file is already a Workshop. Use inspect, a surface recipe or assemble.')
-            a,parts=workbench(choose(args.objects),args.by,aliases,args.max_parts)
+            a,parts=workbench(choose(args.objects),args.by,aliases,args.max_parts,keep_cages=args.keep_cages)
         else:a,parts=find_assembly()
         if recipe:refine(parts,recipe)
         # Workspaces can be saved during a fit review with some inputs visible.
